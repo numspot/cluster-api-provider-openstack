@@ -45,7 +45,7 @@ var _ admission.Validator[*infrav1.OpenStackMachineTemplate] = &openStackMachine
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type.
 func (*openStackMachineTemplateWebhook) ValidateCreate(_ context.Context, newObj *infrav1.OpenStackMachineTemplate) (admission.Warnings, error) {
-	var allErrs field.ErrorList
+	allErrs := validateOpenStackClusterReference(newObj.Spec.Template.Spec.OpenStackClusterRef, field.NewPath("spec", "template", "spec", "openStackClusterRef"))
 
 	if newObj.Spec.Template.Spec.ProviderID != nil {
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "template", "spec", "providerID"), "cannot be set in templates"))
@@ -56,7 +56,7 @@ func (*openStackMachineTemplateWebhook) ValidateCreate(_ context.Context, newObj
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
 func (*openStackMachineTemplateWebhook) ValidateUpdate(ctx context.Context, oldObj, newObj *infrav1.OpenStackMachineTemplate) (admission.Warnings, error) {
-	var allErrs field.ErrorList
+	allErrs := validateOpenStackClusterReference(newObj.Spec.Template.Spec.OpenStackClusterRef, field.NewPath("spec", "template", "spec", "openStackClusterRef"))
 
 	req, err := admission.RequestFromContext(ctx)
 	if err != nil {

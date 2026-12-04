@@ -378,6 +378,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.NodeInfo":                                   schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_NodeInfo(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackCluster":                           schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackCluster(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterList":                       schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterList(ref),
+		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterReference":                  schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterReference(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterSpec":                       schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterSpec(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterStatus":                     schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterStatus(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterTemplate":                   schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterTemplate(ref),
@@ -454,6 +455,7 @@ func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenA
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.NodeInfo":                                   schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_NodeInfo(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackCluster":                           schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackCluster(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterList":                       schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterList(ref),
+		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterReference":                  schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterReference(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterSpec":                       schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterSpec(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterStatus":                     schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterStatus(ref),
 		"sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterTemplate":                   schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterTemplate(ref),
@@ -19892,6 +19894,28 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackCluste
 	}
 }
 
+func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OpenStackClusterReference selects an OpenStackCluster in the same namespace as the owning CAPI Cluster. The target must have an owner reference to that Cluster.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Name is the name of the OpenStackCluster.",
+							Default:     "",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
 func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackClusterSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
@@ -20527,6 +20551,12 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackMachin
 				Description: "OpenStackMachineSpec defines the desired state of OpenStackMachine.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
+					"openStackClusterRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OpenStackClusterRef selects the OpenStackCluster providing this machine's infrastructure context. The target must be in the owning CAPI Cluster's namespace and have an owner reference matching that Cluster's name and UID. If absent, the owning Cluster's infrastructureRef is used as before. This reference is immutable and is forbidden in a bastion spec.",
+							Ref:         ref("sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterReference"),
+						},
+					},
 					"providerID": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ProviderID is the unique identifier as specified by the cloud provider.",
@@ -20713,7 +20743,7 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta1_OpenStackMachin
 			},
 		},
 		Dependencies: []string{
-			v1.TypedLocalObjectReference{}.OpenAPIModelName(), "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.AdditionalBlockDevice", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ImageParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackIdentityReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.PortOpts", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.RootVolume", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.SchedulerHintAdditionalProperty", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.SecurityGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ServerGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ServerMetadata"},
+			v1.TypedLocalObjectReference{}.OpenAPIModelName(), "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.AdditionalBlockDevice", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ImageParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackClusterReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.OpenStackIdentityReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.PortOpts", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.RootVolume", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.SchedulerHintAdditionalProperty", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.SecurityGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ServerGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta1.ServerMetadata"},
 	}
 }
 
@@ -24090,6 +24120,27 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackCluste
 	}
 }
 
+func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterReference(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "OpenStackClusterReference selects an OpenStackCluster in the same namespace as the owning CAPI Cluster. The target must have an owner reference to that Cluster.",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"name": {
+						SchemaProps: spec.SchemaProps{
+							Description: "name is the name of the OpenStackCluster.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+				},
+				Required: []string{"name"},
+			},
+		},
+	}
+}
+
 func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackClusterSpec(ref common.ReferenceCallback) common.OpenAPIDefinition {
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
@@ -24681,6 +24732,12 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackMachin
 				Description: "OpenStackMachineSpec defines the desired state of OpenStackMachine.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
+					"openStackClusterRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "openStackClusterRef selects the OpenStackCluster providing this machine's infrastructure context. The target must be in the owning CAPI Cluster's namespace and have an owner reference matching that Cluster's name and UID. If absent, the owning Cluster's infrastructureRef is used as before. This reference is immutable and is forbidden in a bastion spec.",
+							Ref:         ref("sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterReference"),
+						},
+					},
 					"providerID": {
 						SchemaProps: spec.SchemaProps{
 							Description: "providerID is the unique identifier as specified by the cloud provider.",
@@ -24870,7 +24927,7 @@ func schema_sigsk8sio_cluster_api_provider_openstack_api_v1beta2_OpenStackMachin
 			},
 		},
 		Dependencies: []string{
-			v1.TypedLocalObjectReference{}.OpenAPIModelName(), "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.AdditionalBlockDevice", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.FlavorParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ImageParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackIdentityReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.PortOpts", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.RootVolume", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.SchedulerHintAdditionalProperty", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.SecurityGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ServerGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ServerMetadata"},
+			v1.TypedLocalObjectReference{}.OpenAPIModelName(), "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.AdditionalBlockDevice", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.FlavorParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ImageParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackClusterReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.OpenStackIdentityReference", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.PortOpts", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.RootVolume", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.SchedulerHintAdditionalProperty", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.SecurityGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ServerGroupParam", "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2.ServerMetadata"},
 	}
 }
 

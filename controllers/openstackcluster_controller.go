@@ -37,7 +37,6 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/annotations"
-	"sigs.k8s.io/cluster-api/util/collections"
 	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/predicates"
@@ -67,6 +66,7 @@ const (
 // OpenStackClusterReconciler reconciles a OpenStackCluster object.
 type OpenStackClusterReconciler struct {
 	Client           client.Client
+	APIReader        client.Reader
 	Recorder         events.EventRecorder
 	WatchFilterValue string
 	ScopeFactory     scope.Factory
@@ -84,7 +84,7 @@ func (r *OpenStackClusterReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// Fetch the OpenStackCluster instance
 	openStackCluster := &infrav1.OpenStackCluster{}
-	err := r.Client.Get(ctx, req.NamespacedName, openStackCluster)
+	err := r.clusterAPIReader().Get(ctx, req.NamespacedName, openStackCluster)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return reconcile.Result{}, nil
@@ -102,6 +102,13 @@ func (r *OpenStackClusterReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		log.Info("Cluster controller has not yet set owner reference")
 		return reconcile.Result{}, nil
 	}
+	// The owner name may come from cached metadata. Regional ownership must be
+	// checked against the current CAPI Cluster UID before any cloud operation.
+	currentCluster := &clusterv1.Cluster{}
+	if err := r.clusterAPIReader().Get(ctx, client.ObjectKeyFromObject(cluster), currentCluster); err != nil {
+		return reconcile.Result{}, &regionalReadError{message: "Cannot read the current owning CAPI Cluster; cloud changes are blocked.", cause: err}
+	}
+	cluster = currentCluster
 
 	log = log.WithValues("Cluster", klog.KObj(cluster))
 
@@ -133,6 +140,17 @@ func (r *OpenStackClusterReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			reterr = kerrors.NewAggregate([]error{reterr, fmt.Errorf("error patching OpenStackCluster %s/%s: %w", openStackCluster.Namespace, openStackCluster.Name, err)})
 		}
 	}()
+
+	if err := validateRegionalClusterContext(ctx, r.clusterAPIReader(), cluster, openStackCluster); err != nil {
+		conditions.Set(openStackCluster, metav1.Condition{
+			Type: clusterv1.ReadyCondition, Status: metav1.ConditionFalse,
+			Reason: regionalContextNotSupportedReason, Message: err.Error(),
+		})
+		if errors.Is(err, errUnsafeRegionalContext) {
+			return ctrl.Result{RequeueAfter: waitForBastionToReconcile}, nil
+		}
+		return ctrl.Result{}, err
+	}
 
 	clientScope, err := r.ScopeFactory.NewClientScopeFromObject(ctx, r.Client, r.CaCertificates, log, openStackCluster)
 	if err != nil {
@@ -172,13 +190,12 @@ func (r *OpenStackClusterReconciler) reconcileDelete(ctx context.Context, scope 
 	// depend on this resource to deprovision.  Additionally it appears that
 	// allowing the Kubernetes API to vanish too quickly will upset the capi
 	// kubeadm control plane controller.
-	machines, err := collections.GetFilteredMachinesForCluster(ctx, r.Client, cluster, hasOpenStackInfrastructure)
+	busy, err := r.hasRegionalMachineConsumers(ctx, cluster, openStackCluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-
-	if len(machines) != 0 {
-		scope.Logger().Info("Waiting for machines to be deleted", "remaining", len(machines))
+	if busy {
+		scope.Logger().Info("Waiting for selected or unclassified native machine consumers to be deleted")
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 	}
 
@@ -1082,7 +1099,7 @@ func getAPIServerPort(openStackCluster *infrav1.OpenStackCluster) int32 {
 }
 
 func (r *OpenStackClusterReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, options controller.Options) error {
-	clusterToInfraFn := util.ClusterToInfrastructureMapFunc(ctx, infrav1.SchemeGroupVersion.WithKind("OpenStackCluster"), mgr.GetClient(), &infrav1.OpenStackCluster{})
+	r.APIReader = mgr.GetAPIReader()
 	log := ctrl.LoggerFrom(ctx)
 
 	return ctrl.NewControllerManagedBy(mgr).
@@ -1090,24 +1107,7 @@ func (r *OpenStackClusterReconciler) SetupWithManager(ctx context.Context, mgr c
 		For(&infrav1.OpenStackCluster{}).
 		Watches(
 			&clusterv1.Cluster{},
-			handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
-				requests := clusterToInfraFn(ctx, o)
-				if len(requests) < 1 {
-					return nil
-				}
-
-				c := &infrav1.OpenStackCluster{}
-				if err := r.Client.Get(ctx, requests[0].NamespacedName, c); err != nil {
-					log.V(4).Error(err, "Failed to get OpenStack cluster")
-					return nil
-				}
-
-				if annotations.IsExternallyManaged(c) {
-					log.V(4).Info("OpenStackCluster is externally managed, skipping mapping")
-					return nil
-				}
-				return requests
-			}),
+			handler.EnqueueRequestsFromMapFunc(r.ClusterToOwnedOpenStackClusters),
 			builder.WithPredicates(predicates.ClusterUnpaused(mgr.GetScheme(), ctrl.LoggerFrom(ctx))),
 		).
 		Watches(
