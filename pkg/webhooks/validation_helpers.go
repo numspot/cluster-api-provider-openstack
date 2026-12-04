@@ -17,10 +17,34 @@ limitations under the License.
 package webhooks
 
 import (
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+
+	infrav1 "sigs.k8s.io/cluster-api-provider-openstack/api/v1beta2"
 )
 
 const rootVolumeName = "root"
+
+func validateOpenStackClusterReference(ref *infrav1.OpenStackClusterReference, fldPath *field.Path) field.ErrorList {
+	if ref == nil {
+		return nil
+	}
+	if ref.Name == "" {
+		return field.ErrorList{field.Required(fldPath.Child("name"), "must not be empty")}
+	}
+	if len(validation.IsDNS1123Subdomain(ref.Name)) != 0 {
+		// Do not copy an arbitrary invalid value into admission diagnostics.
+		return field.ErrorList{field.Invalid(fldPath.Child("name"), nil, "must be a valid Kubernetes object name (DNS subdomain)")}
+	}
+	return nil
+}
+
+func validateBastionOpenStackClusterReference(bastion *infrav1.Bastion, fldPath *field.Path) field.ErrorList {
+	if bastion == nil || bastion.Spec == nil || bastion.Spec.OpenStackClusterRef == nil {
+		return nil
+	}
+	return field.ErrorList{field.Forbidden(fldPath.Child("spec", "openStackClusterRef"), "cannot be set in a bastion spec")}
+}
 
 // validateSecurityGroupRulesRemoteMutualExclusion validates that remote* fields
 // are mutually exclusive in security group rules. The getRemoteFields function

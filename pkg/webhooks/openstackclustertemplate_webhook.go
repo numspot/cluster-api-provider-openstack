@@ -46,6 +46,7 @@ func (*openStackClusterTemplateWebhook) ValidateCreate(_ context.Context, newObj
 
 	allErrs = append(allErrs, validateSubnetFailureDomains(newObj.Spec.Template.Spec.FailureDomainSubnets, field.NewPath("spec", "template", "spec", "failureDomainSubnets"))...)
 	allErrs = append(allErrs, validateManagedSubnetConfiguration(newObj.Spec.Template.Spec.ManagedSubnets, newObj.Spec.Template.Spec.FailureDomainSubnets, field.NewPath("spec", "template", "spec", "failureDomainSubnets"))...)
+	allErrs = append(allErrs, validateBastionOpenStackClusterReference(newObj.Spec.Template.Spec.Bastion, field.NewPath("spec", "template", "spec", "bastion"))...)
 
 	return aggregateObjErrors(newObj.GroupVersionKind().GroupKind(), newObj.Name, allErrs)
 }
@@ -56,6 +57,7 @@ func (*openStackClusterTemplateWebhook) ValidateUpdate(_ context.Context, oldObj
 
 	allErrs = append(allErrs, validateSubnetFailureDomains(newObj.Spec.Template.Spec.FailureDomainSubnets, field.NewPath("spec", "template", "spec", "failureDomainSubnets"))...)
 	allErrs = append(allErrs, validateManagedSubnetConfiguration(newObj.Spec.Template.Spec.ManagedSubnets, newObj.Spec.Template.Spec.FailureDomainSubnets, field.NewPath("spec", "template", "spec", "failureDomainSubnets"))...)
+	allErrs = append(allErrs, validateBastionOpenStackClusterReference(newObj.Spec.Template.Spec.Bastion, field.NewPath("spec", "template", "spec", "bastion"))...)
 
 	if !reflect.DeepEqual(newObj.Spec.Template.Spec, oldObj.Spec.Template.Spec) {
 		allErrs = append(allErrs,

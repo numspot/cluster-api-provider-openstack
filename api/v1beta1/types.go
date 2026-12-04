@@ -848,6 +848,7 @@ var (
 
 // Bastion represents basic information about the bastion node. If you enable bastion, the spec has to be specified.
 // +kubebuilder:validation:XValidation:rule="!self.enabled || has(self.spec)",message="spec is required if bastion is enabled"
+// +kubebuilder:validation:XValidation:rule="!has(self.spec) || !has(self.spec.openStackClusterRef)",message="openStackClusterRef is forbidden in a bastion spec"
 type Bastion struct {
 	// Enabled means that bastion is enabled. The bastion is enabled by
 	// default if this field is not specified. Set this field to false to disable the

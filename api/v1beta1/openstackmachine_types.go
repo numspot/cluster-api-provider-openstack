@@ -94,6 +94,14 @@ type SchedulerHintAdditionalProperty struct {
 // OpenStackMachineSpec defines the desired state of OpenStackMachine.
 // +kubebuilder:validation:XValidation:message="at least one of flavor or flavorID must be set",rule=(has(self.flavor) || has(self.flavorID))
 type OpenStackMachineSpec struct {
+	// OpenStackClusterRef selects the OpenStackCluster providing this machine's
+	// infrastructure context. The target must be in the owning CAPI Cluster's
+	// namespace and have an owner reference matching that Cluster's name and UID.
+	// If absent, the owning Cluster's infrastructureRef is used as before.
+	// This reference is immutable and is forbidden in a bastion spec.
+	// +optional
+	OpenStackClusterRef *OpenStackClusterReference `json:"openStackClusterRef,omitempty"`
+
 	// ProviderID is the unique identifier as specified by the cloud provider.
 	ProviderID *string `json:"providerID,omitempty"`
 
