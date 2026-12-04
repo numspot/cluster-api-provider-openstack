@@ -136,8 +136,23 @@ func (f *providerScopeFactory) NewClientScopeFromObject(ctx context.Context, ctr
 	return NewCachedProviderScope(f.clientCache, cloud, identityRef.Region, caCert, logger)
 }
 
-func getScopeCacheKey(cloud clientconfig.Cloud) (string, error) {
-	key, err := computeSpewHash(cloud)
+func getScopeCacheKey(cloud clientconfig.Cloud, regionName string, caCert []byte) (string, error) {
+	// Match NewProviderClient's region fallback without modifying the caller's cloud.
+	if regionName == "" {
+		regionName = cloud.RegionName
+	}
+
+	// Credentials alone do not identify a scope: service endpoints depend on the
+	// effective region, and its transport must use the requested CA trust.
+	key, err := computeSpewHash(struct {
+		Cloud      clientconfig.Cloud
+		RegionName string
+		CACert     []byte
+	}{
+		Cloud:      cloud,
+		RegionName: regionName,
+		CACert:     caCert,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -165,7 +180,7 @@ func NewProviderScope(cloud clientconfig.Cloud, regionName string, caCert []byte
 }
 
 func NewCachedProviderScope(cache *cache.LRUExpireCache, cloud clientconfig.Cloud, regionName string, caCert []byte, logger logr.Logger) (Scope, error) {
-	key, err := getScopeCacheKey(cloud)
+	key, err := getScopeCacheKey(cloud, regionName, caCert)
 	if err != nil {
 		return nil, fmt.Errorf("compute cloud config cache key: %w", err)
 	}

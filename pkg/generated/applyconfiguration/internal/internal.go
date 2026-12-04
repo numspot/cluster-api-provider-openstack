@@ -884,6 +884,13 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta1.OpenStackClusterStatus
       default: {}
+- name: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta1.OpenStackClusterReference
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
+      default: ""
 - name: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta1.OpenStackClusterSpec
   map:
     fields:
@@ -1125,6 +1132,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta1.ImageParam
       default: {}
+    - name: openStackClusterRef
+      type:
+        namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta1.OpenStackClusterReference
     - name: ports
       type:
         list:
@@ -2281,6 +2291,12 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta2.OpenStackClusterStatus
       default: {}
+- name: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta2.OpenStackClusterReference
+  map:
+    fields:
+    - name: name
+      type:
+        scalar: string
 - name: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta2.OpenStackClusterSpec
   map:
     fields:
@@ -2499,6 +2515,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta2.ImageParam
       default: {}
+    - name: openStackClusterRef
+      type:
+        namedType: io.k8s.sigs.cluster-api-provider-openstack.api.v1beta2.OpenStackClusterReference
     - name: ports
       type:
         list:
