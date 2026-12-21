@@ -18,7 +18,6 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/go-logr/logr"
@@ -31,6 +30,7 @@ import (
 	"k8s.io/klog/v2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
+	"sigs.k8s.io/cluster-api/util/annotations"
 	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/paused"
@@ -68,6 +68,7 @@ var (
 // it only updates the .status field to allow auto-scaling.
 type OpenStackMachineTemplateReconciler struct {
 	Client           client.Client
+	APIReader        client.Reader
 	Recorder         events.EventRecorder
 	WatchFilterValue string
 	ScopeFactory     scope.Factory
@@ -86,7 +87,8 @@ func (r *OpenStackMachineTemplateReconciler) Reconcile(ctx context.Context, req 
 
 	// Fetch the OpenStackMachine instance.
 	openStackMachineTemplate := &infrav1.OpenStackMachineTemplate{}
-	err := r.Client.Get(ctx, req.NamespacedName, openStackMachineTemplate)
+	// Keep the source UID, selection and pause/filter metadata current too.
+	err := r.machineTemplateAPIReader().Get(ctx, req.NamespacedName, openStackMachineTemplate)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -103,40 +105,30 @@ func (r *OpenStackMachineTemplateReconciler) Reconcile(ctx context.Context, req 
 		return ctrl.Result{}, nil
 	}
 
+	if annotations.IsExternallyManaged(openStackMachineTemplate) ||
+		(r.WatchFilterValue != "" && openStackMachineTemplate.Labels[clusterv1.WatchLabel] != r.WatchFilterValue) {
+		return ctrl.Result{}, nil
+	}
+
 	// Fetch the Cluster.
 	// OSMT can be a valid OSMT owned a running cluster OR a OSMT owned by a ClusterClass.
 	// We skip reconciliation on the latter as in this case OSMT.spec might have values that
 	// are patched by the CC and thus not valid.
-	cluster, err := util.GetOwnerCluster(ctx, r.Client, openStackMachineTemplate.ObjectMeta)
+	var cluster *clusterv1.Cluster
+	if openStackMachineTemplate.Spec.Template.Spec.OpenStackClusterRef != nil {
+		cluster, err = regionalTemplateOwner(ctx, r.machineTemplateAPIReader(), openStackMachineTemplate)
+		if err != nil {
+			return ctrl.Result{}, patchRegionalMachineContextFailure(ctx, r.Client, openStackMachineTemplate, err, false)
+		}
+	} else {
+		cluster, err = util.GetOwnerCluster(ctx, r.Client, openStackMachineTemplate.ObjectMeta)
+	}
 	if err != nil || cluster == nil {
 		log.Info("OpenStackMachineTemplate is missing owner Cluster or Cluster does not exist")
 		return ctrl.Result{}, nil
 	}
 
 	log = log.WithValues("Cluster", klog.KObj(cluster))
-
-	isPaused, requeue, err := paused.EnsurePausedCondition(ctx, r.Client, cluster, openStackMachineTemplate)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if isPaused {
-		log.Info("OpenStackMachineTemplate or linked Cluster is marked as paused. Won't reconcile")
-		return ctrl.Result{}, nil
-	}
-	if requeue {
-		return ctrl.Result{RequeueAfter: controllers.ReconcilingRetryTime}, nil
-	}
-
-	infraCluster, err := controllers.GetInfraCluster(ctx, r.Client, cluster)
-	if err != nil {
-		return ctrl.Result{}, errors.New("error getting infra provider cluster")
-	}
-	if infraCluster == nil {
-		log.Info("OpenStackCluster is not ready", "OpenStackCluster", klog.KRef(cluster.Namespace, cluster.Spec.InfrastructureRef.Name))
-		return ctrl.Result{}, nil
-	}
-
-	log = log.WithValues("OpenStackCluster", klog.KObj(infraCluster))
 
 	// Initialize the patch helper
 	patchHelper, err := patch.NewHelper(openStackMachineTemplate, r.Client)
@@ -153,8 +145,40 @@ func (r *OpenStackMachineTemplateReconciler) Reconcile(ctx context.Context, req 
 		}
 	}()
 
+	// Repair legacy reasons before patching pause status or a regional selection failure.
+	if controllers.EnsureConditionReasons(openStackMachineTemplate) {
+		return ctrl.Result{RequeueAfter: controllers.ReconcilingRetryTime}, nil
+	}
+
+	isPaused, requeue, err := paused.EnsurePausedCondition(ctx, r.Client, cluster, openStackMachineTemplate)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if isPaused {
+		log.Info("OpenStackMachineTemplate or linked Cluster is marked as paused. Won't reconcile")
+		return ctrl.Result{}, nil
+	}
+	if requeue {
+		return ctrl.Result{RequeueAfter: controllers.ReconcilingRetryTime}, nil
+	}
+
+	reader := client.Reader(r.Client)
+	if openStackMachineTemplate.Spec.Template.Spec.OpenStackClusterRef != nil {
+		reader = r.machineTemplateAPIReader()
+	}
+	infraCluster, err := selectRegionalMachineContext(ctx, reader, cluster, &openStackMachineTemplate.Spec.Template.Spec, nil, false, r.WatchFilterValue)
+	if err != nil {
+		setRegionalMachineContextFailure(openStackMachineTemplate, err, false)
+		return ctrl.Result{}, err
+	}
+
+	log = log.WithValues("OpenStackCluster", klog.KObj(infraCluster))
+
 	clientScope, err := r.ScopeFactory.NewClientScopeFromObject(ctx, r.Client, r.CaCertificates, log, openStackMachineTemplate, infraCluster)
 	if err != nil {
+		if openStackMachineTemplate.Spec.Template.Spec.OpenStackClusterRef != nil {
+			err = &regionalReadError{message: "Failed to create the selected OpenStack client scope.", cause: err}
+		}
 		conditions.Set(openStackMachineTemplate, metav1.Condition{
 			Type:    infrav1.OpenStackAuthenticationSucceeded,
 			Status:  metav1.ConditionFalse,
@@ -172,8 +196,13 @@ func (r *OpenStackMachineTemplateReconciler) Reconcile(ctx context.Context, req 
 
 	// Handle non-deleted OpenStackMachineTemplates
 	if err := r.reconcileNormal(ctx, scope, cluster.Name, openStackMachineTemplate); err != nil {
+		if openStackMachineTemplate.Spec.Template.Spec.OpenStackClusterRef != nil {
+			err = &regionalReadError{message: "Cannot reconcile the selected template context; verify cloud access and matching native machine/server identities.", cause: err}
+			setRegionalMachineContextFailure(openStackMachineTemplate, err, false)
+		}
 		return ctrl.Result{}, err
 	}
+	conditions.Set(openStackMachineTemplate, metav1.Condition{Type: clusterv1.ReadyCondition, Status: metav1.ConditionTrue, Reason: infrav1.ReadyConditionReason})
 	log.V(4).Info("Successfully reconciled OpenStackMachineTemplate")
 	return ctrl.Result{}, nil
 }
@@ -266,7 +295,7 @@ func (r *OpenStackMachineTemplateReconciler) reconcileNormal(ctx context.Context
 // to match what is defined in the OpenStackMachineTemplate.
 // Idempotency is tracked via an annotation on each OpenStackMachine so that only a
 // metadata-only patch is needed — this avoids touching the immutable OSM spec.
-func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx context.Context, scope *scope.WithLogger, clusterName string, openStackMachineTemplate *infrav1.OpenStackMachineTemplate) error {
+func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx context.Context, scope *scope.WithLogger, clusterName string, openStackMachineTemplate *infrav1.OpenStackMachineTemplate) error { //nolint:cyclop,gocyclo // Preserve the upstream loop while adding regional authorization checks.
 	log := scope.Logger()
 
 	if len(openStackMachineTemplate.Spec.Template.Spec.Ports) == 0 || clusterName == "" {
@@ -286,9 +315,20 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 	}
 	desiredStr := string(desiredJSON)
 
+	reader := client.Reader(r.Client)
+	var selectedCluster *clusterv1.Cluster
+	var selectedContext *infrav1.OpenStackCluster
+	if openStackMachineTemplate.Spec.Template.Spec.OpenStackClusterRef != nil {
+		reader = r.machineTemplateAPIReader()
+		selectedCluster, selectedContext, err = r.regionalAAPContext(ctx, openStackMachineTemplate)
+		if err != nil {
+			return err
+		}
+	}
+
 	// List MachineSets in the namespace for this cluster.
 	machineSetList := &clusterv1.MachineSetList{}
-	if err := r.Client.List(ctx, machineSetList,
+	if err := reader.List(ctx, machineSetList,
 		client.InNamespace(openStackMachineTemplate.Namespace),
 		client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName},
 	); err != nil {
@@ -297,7 +337,7 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 
 	// List Machines in the namespace for this cluster.
 	machineList := &clusterv1.MachineList{}
-	if err := r.Client.List(ctx, machineList,
+	if err := reader.List(ctx, machineList,
 		client.InNamespace(openStackMachineTemplate.Namespace),
 		client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName},
 	); err != nil {
@@ -324,7 +364,7 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 			}
 
 			osm := &infrav1.OpenStackMachine{}
-			if err := r.Client.Get(ctx, client.ObjectKey{
+			if err := reader.Get(ctx, client.ObjectKey{
 				Namespace: openStackMachineTemplate.Namespace,
 				Name:      infraName,
 			}, osm); err != nil {
@@ -332,6 +372,18 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 					continue
 				}
 				return err
+			}
+			if !regionalMachineObjectAllowed(osm, r.WatchFilterValue) || !osm.DeletionTimestamp.IsZero() {
+				continue
+			}
+			if selectedContext == nil && osm.Spec.OpenStackClusterRef != nil {
+				// A canonical template cannot update a selected child's regional ports.
+				continue
+			}
+			if selectedContext != nil {
+				if err := validateRegionalAAPMachine(selectedCluster, selectedContext, openStackMachineTemplate, ms, machine, osm); err != nil {
+					return err
+				}
 			}
 
 			// Skip if annotation already reflects the desired state.
@@ -341,7 +393,7 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 
 			// Port IDs are stored in the OpenStackServer status (same name as the OSM).
 			openStackServer := &infrav1alpha1.OpenStackServer{}
-			if err := r.Client.Get(ctx, client.ObjectKey{
+			if err := reader.Get(ctx, client.ObjectKey{
 				Namespace: openStackMachineTemplate.Namespace,
 				Name:      infraName,
 			}, openStackServer); err != nil {
@@ -350,8 +402,13 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 				}
 				return err
 			}
+			if selectedContext != nil {
+				if err := validateRegionalMachineServer(openStackServer, osm, selectedContext); err != nil {
+					return err
+				}
+			}
 
-			if openStackServer.Status.Resources == nil || len(openStackServer.Status.Resources.Ports) == 0 {
+			if !openStackServer.DeletionTimestamp.IsZero() || openStackServer.Status.Resources == nil || len(openStackServer.Status.Resources.Ports) == 0 {
 				continue
 			}
 
@@ -385,6 +442,9 @@ func (r *OpenStackMachineTemplateReconciler) reconcileAllowedAddressPairs(ctx co
 				log.Info("Updating spec.template.spec.ports[*].allowedAddressPairs on Neutron port",
 					"OpenStackMachine", klog.KObj(osm), "portID", portStatus.ID, "portIndex", portIdx)
 				if err := networkingService.UpdateAllowedAddressPairs(portStatus.ID, pairs); err != nil {
+					if selectedContext != nil {
+						return &regionalReadError{message: "Cannot update allowed address pairs in the selected native context.", cause: err}
+					}
 					log.Error(err, "Failed to update spec.template.spec.ports[*].allowedAddressPairs",
 						"OpenStackMachine", klog.KObj(osm), "portID", portStatus.ID)
 					return err
@@ -418,6 +478,13 @@ func isOwnedByMachineSet(machine *clusterv1.Machine, ms *clusterv1.MachineSet) b
 
 func (r *OpenStackMachineTemplateReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, options controller.Options) error {
 	log := ctrl.LoggerFrom(ctx)
+	r.APIReader = mgr.GetAPIReader()
+	if err := mgr.GetFieldIndexer().IndexField(ctx, &infrav1.OpenStackMachineTemplate{}, regionalTemplateContextIndex, regionalTemplateContextKeys); err != nil {
+		return err
+	}
+	if err := mgr.GetFieldIndexer().IndexField(ctx, &infrav1.OpenStackMachineTemplate{}, regionalTemplateOwnerIndex, regionalTemplateOwnerKeys); err != nil {
+		return err
+	}
 
 	return ctrl.NewControllerManagedBy(mgr).
 		WithOptions(options).
@@ -428,6 +495,9 @@ func (r *OpenStackMachineTemplateReconciler) SetupWithManager(ctx context.Contex
 			builder.WithPredicates(predicates.ClusterPausedTransitions(mgr.GetScheme(), log)),
 		).
 		WithEventFilter(predicates.ResourceHasFilterLabel(mgr.GetScheme(), log, r.WatchFilterValue)).
+		WithEventFilter(predicates.ResourceIsNotExternallyManaged(mgr.GetScheme(), log)).
+		Watches(&infrav1.OpenStackCluster{}, handler.EnqueueRequestsFromMapFunc(r.OpenStackClusterToOpenStackMachineTemplates)).
+		Watches(&clusterv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.ClusterToOpenStackMachineTemplates)).
 		Complete(r)
 }
 

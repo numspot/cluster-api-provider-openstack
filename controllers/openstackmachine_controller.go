@@ -34,6 +34,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
+	"sigs.k8s.io/cluster-api/util/annotations"
 	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/paused"
@@ -59,6 +60,7 @@ import (
 // OpenStackMachineReconciler reconciles a OpenStackMachine object.
 type OpenStackMachineReconciler struct {
 	Client           client.Client
+	APIReader        client.Reader
 	Recorder         events.EventRecorder
 	WatchFilterValue string
 	ScopeFactory     scope.Factory
@@ -88,7 +90,8 @@ func (r *OpenStackMachineReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	// Fetch the OpenStackMachine instance.
 	openStackMachine := &infrav1.OpenStackMachine{}
-	err := r.Client.Get(ctx, req.NamespacedName, openStackMachine)
+	// A cached deleted/recreated source must not authorize its old context or UID.
+	err := r.machineAPIReader().Get(ctx, req.NamespacedName, openStackMachine)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -99,8 +102,22 @@ func (r *OpenStackMachineReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	log = log.WithValues("OpenStackMachine", klog.KObj(openStackMachine))
 	log.V(4).Info("Reconciling OpenStackMachine")
 
+	if annotations.IsExternallyManaged(openStackMachine) ||
+		(r.WatchFilterValue != "" && openStackMachine.Labels[clusterv1.WatchLabel] != r.WatchFilterValue) {
+		return ctrl.Result{}, nil
+	}
+
 	// Fetch the Machine.
-	machine, err := util.GetOwnerMachine(ctx, r.Client, openStackMachine.ObjectMeta)
+	var machine *clusterv1.Machine
+	var cluster *clusterv1.Cluster
+	if openStackMachine.Spec.OpenStackClusterRef != nil {
+		machine, cluster, err = regionalMachineOwners(ctx, r.machineAPIReader(), openStackMachine)
+		if err != nil {
+			return ctrl.Result{}, patchRegionalMachineContextFailure(ctx, r.Client, openStackMachine, err, true)
+		}
+	} else {
+		machine, err = util.GetOwnerMachine(ctx, r.Client, openStackMachine.ObjectMeta)
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -112,10 +129,12 @@ func (r *OpenStackMachineReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	log = log.WithValues("Machine", klog.KObj(machine))
 
 	// Fetch the Cluster.
-	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
-	if err != nil {
-		log.Info("Machine is missing cluster label or Cluster does not exist")
-		return ctrl.Result{}, nil
+	if cluster == nil {
+		cluster, err = util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
+		if err != nil {
+			log.Info("Machine is missing cluster label or Cluster does not exist")
+			return ctrl.Result{}, nil
+		}
 	}
 
 	log = log.WithValues("Cluster", klog.KObj(cluster))
@@ -153,19 +172,26 @@ func (r *OpenStackMachineReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{RequeueAfter: controllers.ReconcilingRetryTime}, nil
 	}
 
-	infraCluster, err := controllers.GetInfraCluster(ctx, r.Client, cluster)
-	if err != nil {
-		return ctrl.Result{}, errors.New("error getting infra provider cluster")
+	reader := client.Reader(r.Client)
+	if openStackMachine.Spec.OpenStackClusterRef != nil {
+		reader = r.machineAPIReader()
 	}
-	if infraCluster == nil {
-		log.Info("OpenStackCluster is not ready yet", "OpenStackCluster", klog.KRef(cluster.Namespace, cluster.Spec.InfrastructureRef.Name))
-		return ctrl.Result{}, nil
+	infraCluster, err := selectRegionalMachineContext(ctx, reader, cluster, &openStackMachine.Spec, machine, !openStackMachine.DeletionTimestamp.IsZero(), r.WatchFilterValue)
+	if err == nil && openStackMachine.Spec.OpenStackClusterRef != nil {
+		err = r.checkRegionalMachineServer(ctx, openStackMachine, infraCluster)
+	}
+	if err != nil {
+		setRegionalMachineContextFailure(openStackMachine, err, true)
+		return ctrl.Result{}, err
 	}
 
 	log = log.WithValues("OpenStackCluster", klog.KObj(infraCluster))
 
 	clientScope, err := r.ScopeFactory.NewClientScopeFromObject(ctx, r.Client, r.CaCertificates, log, openStackMachine, infraCluster)
 	if err != nil {
+		if openStackMachine.Spec.OpenStackClusterRef != nil {
+			err = &regionalReadError{message: "Failed to create the selected OpenStack client scope.", cause: err}
+		}
 		conditions.Set(openStackMachine, metav1.Condition{
 			Type:    infrav1.OpenStackAuthenticationSucceeded,
 			Status:  metav1.ConditionFalse,
@@ -208,6 +234,10 @@ func patchMachine(ctx context.Context, patchHelper *patch.Helper, openStackMachi
 
 func (r *OpenStackMachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, options controller.Options) error {
 	log := ctrl.LoggerFrom(ctx)
+	r.APIReader = mgr.GetAPIReader()
+	if err := mgr.GetFieldIndexer().IndexField(ctx, &infrav1.OpenStackMachine{}, regionalMachineContextIndex, regionalMachineContextKeys); err != nil {
+		return err
+	}
 
 	return ctrl.NewControllerManagedBy(mgr).
 		WithOptions(options).
@@ -217,17 +247,18 @@ func (r *OpenStackMachineReconciler) SetupWithManager(ctx context.Context, mgr c
 			handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1.SchemeGroupVersion.WithKind("OpenStackMachine"))),
 		).
 		WithEventFilter(predicates.ResourceHasFilterLabel(mgr.GetScheme(), ctrl.LoggerFrom(ctx), r.WatchFilterValue)).
+		WithEventFilter(predicates.ResourceIsNotExternallyManaged(mgr.GetScheme(), log)).
 		Watches(
 			&clusterv1.Cluster{},
 			handler.EnqueueRequestsFromMapFunc(r.requeueOpenStackMachinesForUnpausedCluster(ctx)),
 			builder.WithPredicates(predicates.ClusterPausedTransitionsOrInfrastructureProvisioned(mgr.GetScheme(), log)),
 		).
-		// NOTE: we don't watch OpenStackCluster here, even though the
-		// OpenStackMachine controller directly requires values from
-		// OpenStackCluster. The reason is that we are already observing Cluster
-		// with the ClusterUnpausedAndInfrastructureReady predicate. The only
-		// fields in OpenStackCluster we are interested in are dependent on
-		// InfrastructureReady, so we don't need to watch both.
+		// Regional parents may appear, become ready, unpause or start deletion
+		// independently of the canonical CAPI infrastructure readiness latch.
+		Watches(
+			&infrav1.OpenStackCluster{},
+			handler.EnqueueRequestsFromMapFunc(r.OpenStackClusterToOpenStackMachines(ctx)),
+		).
 		Watches(
 			&ipamv1.IPAddressClaim{},
 			handler.EnqueueRequestForOwner(mgr.GetScheme(), mgr.GetRESTMapper(), &infrav1.OpenStackMachine{}),
@@ -249,7 +280,8 @@ func (r *OpenStackMachineReconciler) reconcileDelete(ctx context.Context, scope 
 	}
 
 	// Nothing to do if the cluster infrastructure was never provisioned because no machine resources were created.
-	if openStackCluster.Status.Initialization == nil || !openStackCluster.Status.Initialization.Provisioned || openStackCluster.Status.Network == nil {
+	// Only nil refs can use this shortcut: selected-parent status cannot prove native server absence.
+	if openStackMachine.Spec.OpenStackClusterRef == nil && (openStackCluster.Status.Initialization == nil || !openStackCluster.Status.Initialization.Provisioned || openStackCluster.Status.Network == nil) {
 		// The finalizer should not have been added yet in this case,
 		// but the following handles the upgrade case.
 		controllerutil.RemoveFinalizer(openStackMachine, infrav1.MachineFinalizer)
@@ -259,6 +291,12 @@ func (r *OpenStackMachineReconciler) reconcileDelete(ctx context.Context, scope 
 	machineServer, err := r.getMachineServer(ctx, openStackMachine)
 	if client.IgnoreNotFound(err) != nil {
 		return ctrl.Result{}, err
+	}
+
+	if machineServer != nil && openStackMachine.Spec.OpenStackClusterRef != nil {
+		if err := validateRegionalMachineServer(machineServer, openStackMachine, openStackCluster); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	var instanceStatus *compute.InstanceStatus
@@ -277,7 +315,11 @@ func (r *OpenStackMachineReconciler) reconcileDelete(ctx context.Context, scope 
 
 	if machineServer != nil {
 		scope.Logger().Info("Deleting server", "name", machineServer.Name)
-		if err := r.Client.Delete(ctx, machineServer); err != nil {
+		var deleteOptions []client.DeleteOption
+		if openStackMachine.Spec.OpenStackClusterRef != nil {
+			deleteOptions = append(deleteOptions, client.Preconditions{UID: &machineServer.UID, ResourceVersion: &machineServer.ResourceVersion})
+		}
+		if err := r.Client.Delete(ctx, machineServer, deleteOptions...); err != nil {
 			conditions.Set(openStackMachine, metav1.Condition{
 				Type:    infrav1.InstanceReadyCondition,
 				Status:  metav1.ConditionFalse,
@@ -290,7 +332,7 @@ func (r *OpenStackMachineReconciler) reconcileDelete(ctx context.Context, scope 
 		// removing the OpenStackMachine finalizer. The watch on
 		// OpenStackServer delete events will trigger a reconcile.
 		scope.Logger().Info("Waiting for server to be deleted before removing finalizer")
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: waitForClusterInfrastructureReadyDuration}, nil
 	}
 
 	controllerutil.RemoveFinalizer(openStackMachine, infrav1.MachineFinalizer)
@@ -622,9 +664,19 @@ func (r *OpenStackMachineReconciler) getMachineServer(ctx context.Context, openS
 		Namespace: openStackMachine.Namespace,
 		Name:      openStackMachine.Name,
 	}
-	err := r.Client.Get(ctx, machineServerName, machineServer)
+	reader := client.Reader(r.Client)
+	if openStackMachine.Spec.OpenStackClusterRef != nil {
+		reader = r.machineAPIReader()
+	}
+	err := reader.Get(ctx, machineServerName, machineServer)
 	if err != nil {
+		if openStackMachine.Spec.OpenStackClusterRef != nil {
+			return nil, &regionalReadError{message: "Cannot read the selected Machine's native server.", cause: err}
+		}
 		return nil, err
+	}
+	if openStackMachine.Spec.OpenStackClusterRef != nil && !regionalServerOwnedBy(machineServer, openStackMachine) {
+		return nil, fmt.Errorf("%w: native server owner UID does not match the OpenStackMachine", errRegionalMachineContext)
 	}
 	return machineServer, nil
 }
@@ -831,6 +883,11 @@ func (r *OpenStackMachineReconciler) getOrCreateMachineServer(ctx context.Contex
 	if client.IgnoreNotFound(err) != nil {
 		return nil, err
 	}
+	if err == nil && openStackMachine.Spec.OpenStackClusterRef != nil {
+		if err := validateRegionalMachineServer(machineServer, openStackMachine, openStackCluster); err != nil {
+			return nil, err
+		}
+	}
 	if apierrors.IsNotFound(err) {
 		// Use credentials from the machine object by default, falling back to cluster credentials.
 		identityRef := func() infrav1.OpenStackIdentityReference {
@@ -846,14 +903,14 @@ func (r *OpenStackMachineReconciler) getOrCreateMachineServer(ctx context.Contex
 		machineServer = &infrav1alpha1.OpenStackServer{
 			ObjectMeta: metav1.ObjectMeta{
 				Labels: map[string]string{
-					clusterv1.ClusterNameLabel: openStackCluster.Labels[clusterv1.ClusterNameLabel],
+					clusterv1.ClusterNameLabel: machine.Labels[clusterv1.ClusterNameLabel],
 				},
 				Name:      openStackMachine.Name,
 				Namespace: openStackMachine.Namespace,
 				OwnerReferences: []metav1.OwnerReference{
 					{
-						APIVersion: openStackMachine.APIVersion,
-						Kind:       openStackMachine.Kind,
+						APIVersion: infrav1.SchemeGroupVersion.String(),
+						Kind:       openStackMachineKind,
 						Name:       openStackMachine.Name,
 						UID:        openStackMachine.UID,
 					},
@@ -980,33 +1037,14 @@ func (r *OpenStackMachineReconciler) reconcileLoadBalancerMember(scope *scope.Wi
 
 // OpenStackClusterToOpenStackMachines is a handler.ToRequestsFunc to be used to enqeue requests for reconciliation
 // of OpenStackMachines.
-func (r *OpenStackMachineReconciler) OpenStackClusterToOpenStackMachines(ctx context.Context) handler.MapFunc {
-	log := ctrl.LoggerFrom(ctx)
+func (r *OpenStackMachineReconciler) OpenStackClusterToOpenStackMachines(_ context.Context) handler.MapFunc {
 	return func(ctx context.Context, o client.Object) []ctrl.Request {
 		c, ok := o.(*infrav1.OpenStackCluster)
 		if !ok {
 			panic(fmt.Sprintf("Expected a OpenStackCluster but got a %T", o))
 		}
 
-		log := log.WithValues("objectMapper", "openStackClusterToOpenStackMachine", "namespace", c.Namespace, "openStackCluster", c.Name)
-
-		// Don't handle deleted OpenStackClusters
-		if !c.DeletionTimestamp.IsZero() {
-			log.V(4).Info("OpenStackClusters has a deletion timestamp, skipping mapping.")
-			return nil
-		}
-
-		cluster, err := util.GetOwnerCluster(ctx, r.Client, c.ObjectMeta)
-		switch {
-		case apierrors.IsNotFound(err) || cluster == nil:
-			log.V(4).Info("Cluster for OpenStackCluster not found, skipping mapping.")
-			return nil
-		case err != nil:
-			log.Error(err, "Failed to get owning cluster, skipping mapping.")
-			return nil
-		}
-
-		return r.requestsForCluster(ctx, log, cluster.Namespace, cluster.Name)
+		return r.requestsForSelectedOpenStackCluster(ctx, c)
 	}
 }
 
@@ -1019,12 +1057,6 @@ func (r *OpenStackMachineReconciler) requeueOpenStackMachinesForUnpausedCluster(
 		}
 
 		log := log.WithValues("objectMapper", "clusterToOpenStackMachine", "namespace", c.Namespace, "cluster", c.Name)
-
-		// Don't handle deleted clusters
-		if !c.DeletionTimestamp.IsZero() {
-			log.V(4).Info("Cluster has a deletion timestamp, skipping mapping.")
-			return nil
-		}
 
 		return r.requestsForCluster(ctx, log, c.Namespace, c.Name)
 	}
@@ -1040,7 +1072,7 @@ func (r *OpenStackMachineReconciler) requestsForCluster(ctx context.Context, log
 
 	result := make([]ctrl.Request, 0, len(machineList.Items))
 	for _, m := range machineList.Items {
-		if m.Spec.InfrastructureRef.Name != "" {
+		if m.Spec.InfrastructureRef.Name != "" && r.regionalMachineRequestForCluster(ctx, &m, name) {
 			result = append(result, ctrl.Request{NamespacedName: client.ObjectKey{Namespace: m.Namespace, Name: m.Spec.InfrastructureRef.Name}})
 		}
 	}

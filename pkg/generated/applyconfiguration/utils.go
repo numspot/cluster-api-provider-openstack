@@ -108,6 +108,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1beta1.NodeInfoApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("OpenStackCluster"):
 		return &apiv1beta1.OpenStackClusterApplyConfiguration{}
+	case v1beta1.SchemeGroupVersion.WithKind("OpenStackClusterReference"):
+		return &apiv1beta1.OpenStackClusterReferenceApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("OpenStackClusterSpec"):
 		return &apiv1beta1.OpenStackClusterSpecApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("OpenStackClusterStatus"):
@@ -254,6 +256,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1beta2.NodeInfoApplyConfiguration{}
 	case v1beta2.SchemeGroupVersion.WithKind("OpenStackCluster"):
 		return &apiv1beta2.OpenStackClusterApplyConfiguration{}
+	case v1beta2.SchemeGroupVersion.WithKind("OpenStackClusterReference"):
+		return &apiv1beta2.OpenStackClusterReferenceApplyConfiguration{}
 	case v1beta2.SchemeGroupVersion.WithKind("OpenStackClusterSpec"):
 		return &apiv1beta2.OpenStackClusterSpecApplyConfiguration{}
 	case v1beta2.SchemeGroupVersion.WithKind("OpenStackClusterStatus"):

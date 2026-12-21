@@ -518,6 +518,24 @@ OpenStackMachineSpec
 <table>
 <tr>
 <td>
+<code>openStackClusterRef</code><br/>
+<em>
+<a href="#infrastructure.cluster.x-k8s.io/v1beta2.OpenStackClusterReference">
+OpenStackClusterReference
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>openStackClusterRef selects the OpenStackCluster providing this machine&rsquo;s
+infrastructure context. The target must be in the owning CAPI Cluster&rsquo;s
+namespace and have an owner reference matching that Cluster&rsquo;s name and UID.
+If absent, the owning Cluster&rsquo;s infrastructureRef is used as before.
+This reference is immutable and is forbidden in a bastion spec.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>providerID</code><br/>
 <em>
 string
@@ -2719,6 +2737,37 @@ This may be a string like &lsquo;linux&rsquo; or &lsquo;windows&rsquo;.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="infrastructure.cluster.x-k8s.io/v1beta2.OpenStackClusterReference">OpenStackClusterReference
+</h3>
+<p>
+(<em>Appears on:</em>
+<a href="#infrastructure.cluster.x-k8s.io/v1beta2.OpenStackMachineSpec">OpenStackMachineSpec</a>)
+</p>
+<p>
+<p>OpenStackClusterReference selects an OpenStackCluster in the same namespace as
+the owning CAPI Cluster. The target must have an owner reference to that Cluster.</p>
+</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<code>name</code><br/>
+<em>
+string
+</em>
+</td>
+<td>
+<p>name is the name of the OpenStackCluster.</p>
+</td>
+</tr>
+</tbody>
+</table>
 <h3 id="infrastructure.cluster.x-k8s.io/v1beta2.OpenStackClusterSpec">OpenStackClusterSpec
 </h3>
 <p>
@@ -3673,6 +3722,24 @@ value will be included in providerID.</p>
 <tbody>
 <tr>
 <td>
+<code>openStackClusterRef</code><br/>
+<em>
+<a href="#infrastructure.cluster.x-k8s.io/v1beta2.OpenStackClusterReference">
+OpenStackClusterReference
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>openStackClusterRef selects the OpenStackCluster providing this machine&rsquo;s
+infrastructure context. The target must be in the owning CAPI Cluster&rsquo;s
+namespace and have an owner reference matching that Cluster&rsquo;s name and UID.
+If absent, the owning Cluster&rsquo;s infrastructureRef is used as before.
+This reference is immutable and is forbidden in a bastion spec.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>providerID</code><br/>
 <em>
 string
@@ -4044,6 +4111,24 @@ OpenStackMachineSpec
 <br/>
 <br/>
 <table>
+<tr>
+<td>
+<code>openStackClusterRef</code><br/>
+<em>
+<a href="#infrastructure.cluster.x-k8s.io/v1beta2.OpenStackClusterReference">
+OpenStackClusterReference
+</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>openStackClusterRef selects the OpenStackCluster providing this machine&rsquo;s
+infrastructure context. The target must be in the owning CAPI Cluster&rsquo;s
+namespace and have an owner reference matching that Cluster&rsquo;s name and UID.
+If absent, the owning Cluster&rsquo;s infrastructureRef is used as before.
+This reference is immutable and is forbidden in a bastion spec.</p>
+</td>
+</tr>
 <tr>
 <td>
 <code>providerID</code><br/>

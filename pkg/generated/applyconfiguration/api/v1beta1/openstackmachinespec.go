@@ -27,6 +27,12 @@ import (
 //
 // OpenStackMachineSpec defines the desired state of OpenStackMachine.
 type OpenStackMachineSpecApplyConfiguration struct {
+	// OpenStackClusterRef selects the OpenStackCluster providing this machine's
+	// infrastructure context. The target must be in the owning CAPI Cluster's
+	// namespace and have an owner reference matching that Cluster's name and UID.
+	// If absent, the owning Cluster's infrastructureRef is used as before.
+	// This reference is immutable and is forbidden in a bastion spec.
+	OpenStackClusterRef *OpenStackClusterReferenceApplyConfiguration `json:"openStackClusterRef,omitempty"`
 	// ProviderID is the unique identifier as specified by the cloud provider.
 	ProviderID *string `json:"providerID,omitempty"`
 	// The flavor reference for the flavor for your server instance.
@@ -79,6 +85,14 @@ type OpenStackMachineSpecApplyConfiguration struct {
 // apply.
 func OpenStackMachineSpec() *OpenStackMachineSpecApplyConfiguration {
 	return &OpenStackMachineSpecApplyConfiguration{}
+}
+
+// WithOpenStackClusterRef sets the OpenStackClusterRef field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the OpenStackClusterRef field is set to the value of the last call.
+func (b *OpenStackMachineSpecApplyConfiguration) WithOpenStackClusterRef(value *OpenStackClusterReferenceApplyConfiguration) *OpenStackMachineSpecApplyConfiguration {
+	b.OpenStackClusterRef = value
+	return b
 }
 
 // WithProviderID sets the ProviderID field in the declarative configuration to the given value

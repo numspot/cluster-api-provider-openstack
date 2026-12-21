@@ -45,7 +45,7 @@ var _ admission.Validator[*infrav1.OpenStackCluster] = &openStackClusterWebhook{
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type.
 func (*openStackClusterWebhook) ValidateCreate(_ context.Context, newObj *infrav1.OpenStackCluster) (admission.Warnings, error) {
-	var allErrs field.ErrorList
+	allErrs := validateBastionOpenStackClusterReference(newObj.Spec.Bastion, field.NewPath("spec", "bastion"))
 
 	allErrs = append(allErrs, validateSubnetFailureDomains(newObj.Spec.FailureDomainSubnets, field.NewPath("spec", "failureDomainSubnets"))...)
 	allErrs = append(allErrs, validateManagedSubnetConfiguration(newObj.Spec.ManagedSubnets, newObj.Spec.FailureDomainSubnets, field.NewPath("spec", "failureDomainSubnets"))...)
@@ -116,7 +116,7 @@ func allowFailureDomainSubnetFilterToIDTransition(oldSubnets, newSubnets []infra
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
 func (*openStackClusterWebhook) ValidateUpdate(_ context.Context, oldObj, newObj *infrav1.OpenStackCluster) (admission.Warnings, error) { //nolint:gocyclo,cyclop
-	var allErrs field.ErrorList
+	allErrs := validateBastionOpenStackClusterReference(newObj.Spec.Bastion, field.NewPath("spec", "bastion"))
 
 	allErrs = append(allErrs, validateSubnetFailureDomains(newObj.Spec.FailureDomainSubnets, field.NewPath("spec", "failureDomainSubnets"))...)
 	allErrs = append(allErrs, validateManagedSubnetConfiguration(newObj.Spec.ManagedSubnets, newObj.Spec.FailureDomainSubnets, field.NewPath("spec", "failureDomainSubnets"))...)

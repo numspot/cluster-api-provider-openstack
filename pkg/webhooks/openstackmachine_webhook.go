@@ -46,7 +46,7 @@ var _ admission.Validator[*infrav1.OpenStackMachine] = &openStackMachineWebhook{
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type.
 func (*openStackMachineWebhook) ValidateCreate(_ context.Context, newObj *infrav1.OpenStackMachine) (admission.Warnings, error) {
-	var allErrs field.ErrorList
+	allErrs := validateOpenStackClusterReference(newObj.Spec.OpenStackClusterRef, field.NewPath("spec", "openStackClusterRef"))
 
 	if newObj.Spec.RootVolume != nil && newObj.Spec.AdditionalBlockDevices != nil {
 		for _, device := range newObj.Spec.AdditionalBlockDevices {
@@ -80,7 +80,7 @@ func (*openStackMachineWebhook) ValidateUpdate(_ context.Context, oldObj, newObj
 		})
 	}
 
-	var allErrs field.ErrorList
+	allErrs := validateOpenStackClusterReference(newObj.Spec.OpenStackClusterRef, field.NewPath("spec", "openStackClusterRef"))
 
 	newOpenStackMachineSpec, ok := newOpenStackMachine["spec"].(map[string]interface{})
 	if !ok {
